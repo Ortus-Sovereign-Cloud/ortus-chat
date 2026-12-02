@@ -86,6 +86,14 @@ impl App for Chat {
     }
 
     // Matrix federation's listener, when a certificate is set.
+    fn hosted_tasks(&self) -> Vec<ortus_core::app::HostedTask> {
+        vec![ortus_core::app::HostedTask {
+            role: ortus_core::config::Role::Web,
+            name: "federation",
+            run: federation::listener::run_hosted,
+        }]
+    }
+
     fn role_tasks(&self) -> Vec<ortus_core::app::RoleTask> {
         vec![ortus_core::app::RoleTask {
             role: ortus_core::config::Role::Web,
