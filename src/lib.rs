@@ -103,7 +103,8 @@ impl App for Chat {
     }
 
     fn periodic(&self) -> Vec<(&'static str, i64)> {
-        vec![(OUTBOX_JOB, 5_000)]
+        // At most once a minute (the core runs nothing more often).
+        vec![(OUTBOX_JOB, 60_000)]
     }
 
     fn outside_jobs(&self, instance: &Arc<Instance>) -> Vec<ortus_core::app::OutsideJobKind> {
