@@ -82,10 +82,8 @@ fn random(n: usize) -> String {
 /// This server's name (the host people's and rooms' ids end in).
 pub fn server_name(instance: &ortus_core::instance::Instance) -> String {
     // Set once, before the first room: every id carries it.
-    if let Ok(name) = std::env::var("ORTUS_MATRIX_SERVER_NAME") {
-        if !name.trim().is_empty() {
-            return name.trim().to_ascii_lowercase();
-        }
+    if let Some(name) = instance.config.var("ORTUS_MATRIX_SERVER_NAME") {
+        return name.trim().to_ascii_lowercase();
     }
     // The public host without its port (a port in the name would pin
     // federation to that port).
