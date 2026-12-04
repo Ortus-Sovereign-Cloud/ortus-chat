@@ -917,6 +917,13 @@ fn trust_limits_and_step_up() {
             None,
         );
         assert_eq!(200, status, "{name}: {mine}");
+        // Each device says when it was added (for the verification screen).
+        assert!(
+            mine["devices"].as_array().is_some_and(|d| !d.is_empty()
+                && d.iter()
+                    .all(|d| d["addedAt"].as_i64().is_some_and(|t| t > 0))),
+            "{name}: {mine}"
+        );
         let me = &mine["crossSigning"][&olena_mx];
         assert!(me["master"]["signatures"][&eve].is_null(), "{name}: {mine}");
         assert!(

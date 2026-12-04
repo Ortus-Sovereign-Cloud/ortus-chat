@@ -56,6 +56,19 @@ test("on a phone chat shows the rooms, then a room, then its thread, with back b
   await fits(page);
   await page.screenshot({ path: "test-results/phone-room.png" });
 
+  // The room's details fit, with targets big enough for a finger.
+  await main.getByRole("button", { name: en.roomDetails }).click();
+  const details = chat.getByRole("dialog", { name: en.roomDetails });
+  await expect(details.getByRole("button", { name: en.leaveRoom })).toBeVisible();
+  const panel = (await details.boundingBox())!;
+  expect(panel.x).toBeGreaterThanOrEqual(0);
+  expect(panel.x + panel.width).toBeLessThanOrEqual(390);
+  expect((await details.getByRole("button", { name: en.close }).boundingBox())!.height).toBeGreaterThanOrEqual(44);
+  await fits(page);
+  await page.screenshot({ path: "test-results/phone-details.png" });
+  await details.getByRole("button", { name: en.close }).click();
+  await expect(details).toHaveCount(0);
+
   // A message's actions fit on the screen.
   const message = chat.getByRole("article", { name: /Message from/ }).first();
   await message.focus();
@@ -85,12 +98,13 @@ test("on a phone chat shows the rooms, then a room, then its thread, with back b
   await expect(main).toBeHidden();
 
   // A dialog fits.
-  await chat.getByRole("button", { name: en.newChannel }).first().click();
-  const dialog = chat.getByRole("dialog", { name: en.newChannel });
+  await chat.getByRole("button", { name: en.newRoomOrMessage }).first().click();
+  const dialog = chat.getByRole("dialog", { name: en.newConversation });
   await expect(dialog).toBeVisible();
   const d = (await dialog.boundingBox())!;
   expect(d.x).toBeGreaterThanOrEqual(0);
   expect(d.x + d.width).toBeLessThanOrEqual(390);
+  for (const tab of await dialog.getByRole("tab").all()) expect((await tab.boundingBox())!.height).toBeGreaterThanOrEqual(44);
   await fits(page);
   await page.screenshot({ path: "test-results/phone-dialog.png" });
   expect(errors).toEqual([]);

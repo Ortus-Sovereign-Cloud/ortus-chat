@@ -1031,10 +1031,11 @@ async fn get_keys_of(request: &Request, instance: &Arc<Instance>) -> Result<Resp
         return Err(ApiError::forbidden());
     }
     let mut devices: Vec<Value> = s
-        .query("SELECT device, keys FROM chat_devices WHERE user_id = $1 ORDER BY created_at", &[user.as_str().into()])
+        .query("SELECT device, keys, created_at FROM chat_devices WHERE user_id = $1 ORDER BY created_at", &[user.as_str().into()])
         .await?
         .iter()
-        .map(|r| json!({"device": r.text(0), "deviceKeys": serde_json::from_str::<Value>(r.text(1).unwrap_or("null")).unwrap_or(Value::Null), "userId": user}))
+        // When the device was added, for the screen (beside the signed keys, never in them).
+        .map(|r| json!({"device": r.text(0), "deviceKeys": serde_json::from_str::<Value>(r.text(1).unwrap_or("null")).unwrap_or(Value::Null), "userId": user, "addedAt": r.int(2)}))
         .collect();
     let cross_signing = for_devices(
         instance,

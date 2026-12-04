@@ -3,7 +3,7 @@
 // decision, which can become a task. Everything new arrives live.
 import { ApiError, LitElement, LocalizeController, call, controls, css, customElement, html, nothing, state, type TemplateResult } from "ortus-kit";
 import { ESCROW_NOT_ACCEPTED, ESCROW_UNSIGNED, Sealer, type EscrowInfo, type RecoveryState, type Sealed, type VerificationView } from "./e2e.js";
-import { EMOJI } from "./verify.js";
+import { EMOJI, EMOJI_NAMES } from "./verify.js";
 import { decodeQr } from "./qrscan.js";
 
 /** A verification QR code as SVG: dark modules on white, with the quiet zone (cameras need both, in any theme). */
@@ -74,6 +74,33 @@ interface Message {
 const TONES = ["#a5b4ff", "#f9b77a", "#6ee0d0", "#d4f27a", "#ffa39a", "#eceef3"];
 const REACTIONS = ["👍", "❤️", "🎉", "✅"];
 
+/** A colleague picked in the new-conversation dialog (by address). */
+interface Pick {
+  name: string;
+  email: string;
+}
+
+/** The paperclip (Attach) and Drive's folder (a file from Drive), the lock of end-to-end rooms and the details (i). */
+const clipIcon = html`<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M21 12.5 12.7 20.8a5 5 0 0 1-7.1-7.1l8.5-8.5a3.3 3.3 0 0 1 4.7 4.7L10.3 18.4a1.7 1.7 0 0 1-2.4-2.4l7.8-7.8" /></svg>`;
+const driveIcon = html`<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z" /></svg>`;
+const lockIcon = html`<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5" y="11" width="14" height="10" rx="2" /><path d="M8 11V7a4 4 0 0 1 8 0v4" /></svg>`;
+const infoIcon = html`<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="9" /><path d="M12 11v5M12 8h.01" /></svg>`;
+const sendIcon = html`<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 19V5M5 12l7-7 7 7" /></svg>`;
+
+/** This browser as people know it: its name and system, from the user agent. */
+function browserName(): string {
+  const ua = navigator.userAgent;
+  const browser = /Edg\//.test(ua) ? "Edge" : /Firefox\//.test(ua) ? "Firefox" : /OPR\//.test(ua) ? "Opera" : /Chrome\//.test(ua) ? "Chrome" : /Safari\//.test(ua) ? "Safari" : "";
+  const system = /Android/.test(ua) ? "Android" : /iPhone|iPad/.test(ua) ? "iOS" : /Mac OS X/.test(ua) ? "macOS" : /Windows/.test(ua) ? "Windows" : /Linux/.test(ua) ? "Linux" : "";
+  return [browser, system].filter(Boolean).join(", ");
+}
+
+/** A file's size in the reader's language (kB or MB). */
+function fileSize(bytes: number): string {
+  const mb = bytes >= 1_000_000;
+  return new Intl.NumberFormat(lang(), { style: "unit", unit: mb ? "megabyte" : "kilobyte", maximumFractionDigits: 1 }).format(mb ? bytes / 1_000_000 : Math.max(1, Math.round(bytes / 1000)));
+}
+
 /** The back button's arrow; it points the other way right to left. */
 const backArrow = html`<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M15 18l-6-6 6-6" /></svg>`;
 
@@ -106,15 +133,19 @@ export class OrtusChatMain extends LitElement {
     css`
       :host {
         display: grid;
-        grid-template-columns: 250px minmax(0, 1fr) auto;
+        grid-template-columns: 248px minmax(0, 1fr) auto;
+        /* One row the screen's height: the feed scrolls, the composer stays in view. */
+        grid-template-rows: minmax(0, 1fr);
+        font-family: var(--ortus-font);
         block-size: var(--ortus-screen, 100vh);
         color: var(--ortus-text);
       }
       aside.rooms {
         display: flex;
         flex-direction: column;
-        gap: 4px;
-        padding: 16px;
+        gap: 2px;
+        padding-block: 18px;
+        padding-inline: 10px;
         border-inline-end: 1px solid var(--ortus-line);
         overflow-y: auto;
       }
@@ -122,10 +153,13 @@ export class OrtusChatMain extends LitElement {
         display: flex;
         align-items: center;
         justify-content: space-between;
-        margin-block-end: 18px;
+        padding-inline: 8px;
+        margin-block-end: 12px;
       }
-      .head strong {
-        font-size: 16px;
+      .head .title {
+        margin: 0;
+        font-size: 20px;
+        font-weight: 600;
       }
       .icon {
         display: grid;
@@ -135,36 +169,56 @@ export class OrtusChatMain extends LitElement {
         border-radius: 12px;
         border: 1px solid var(--ortus-line-strong);
         background: none;
-        color: var(--ortus-text);
+        color: var(--ortus-text-2);
         cursor: pointer;
         font: inherit;
+        transition: background calc(120ms * var(--ortus-motion, 1));
       }
-      h3 {
-        margin-block: 14px 6px;
-        padding-inline: 8px;
-        font-size: 13px;
-        font-weight: 500;
+      .icon:hover {
+        background: var(--ortus-hover);
+      }
+      .icon.plain {
+        border-color: transparent;
+      }
+      .icon:disabled {
+        opacity: 0.6;
+        cursor: default;
+      }
+      aside.rooms h3 {
+        margin-block: 14px 4px;
+        padding-inline: 10px;
+        font-size: 12px;
+        font-weight: 600;
+        letter-spacing: 0.06em;
+        text-transform: uppercase;
         color: var(--ortus-text-3);
       }
       .room {
         display: flex;
         align-items: center;
-        gap: 10px;
-        padding-block: 9px;
-        padding-inline: 10px;
-        border-radius: 12px;
-        border: 1px solid transparent;
+        gap: 8px;
+        padding: 10px;
+        border-radius: 8px;
+        border: 0;
         background: none;
         color: var(--ortus-text-2);
         font: inherit;
-        font-size: 15px;
+        font-size: 14px;
         text-align: start;
         cursor: pointer;
       }
+      .room:hover {
+        background: var(--ortus-hover);
+      }
+      .room .room-name {
+        flex: 1;
+        min-inline-size: 0;
+        overflow-wrap: anywhere;
+      }
       .room[aria-current="true"] {
-        border-color: var(--ortus-line-strong);
-        background: var(--ortus-surface);
+        background: var(--ortus-current);
         color: var(--ortus-text);
+        font-weight: 600;
       }
       .room.unread {
         color: var(--ortus-text);
@@ -196,9 +250,9 @@ export class OrtusChatMain extends LitElement {
         font-weight: 700;
       }
       .avatar.big {
-        inline-size: 40px;
-        block-size: 40px;
-        border-radius: 10px;
+        inline-size: 36px;
+        block-size: 36px;
+        border-radius: 50%;
         font-size: 13px;
       }
       main {
@@ -206,20 +260,36 @@ export class OrtusChatMain extends LitElement {
         grid-template-rows: auto minmax(0, 1fr) auto;
         min-inline-size: 0;
       }
-      main.inviting {
-        grid-template-rows: auto auto minmax(0, 1fr) auto;
-      }
       main > header {
         display: flex;
+        flex-wrap: wrap;
         align-items: center;
-        gap: 12px;
+        gap: 10px;
         padding-block: 16px;
-        padding-inline: 28px;
+        padding-inline: 20px;
         border-block-end: 1px solid var(--ortus-line);
+      }
+      main > header .title {
+        flex: 1 1 200px;
+        min-inline-size: 0;
       }
       main > header h1 {
         margin: 0;
-        font-size: 18px;
+        font-size: 17px;
+        font-weight: 600;
+        overflow-wrap: anywhere;
+      }
+      main > header .sub {
+        margin: 0;
+        font-size: 13px;
+        color: var(--ortus-text-3);
+        overflow-wrap: anywhere;
+      }
+      main > header .tools {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 8px;
       }
       .label {
         padding-block: 3px;
@@ -256,31 +326,12 @@ export class OrtusChatMain extends LitElement {
       }
       main > header a.button {
         text-decoration: none;
-        display: inline-flex;
-        align-items: center;
-      }
-      main > header > :nth-child(1 of .button) {
-        margin-inline-start: auto;
-      }
-      form.invite {
-        display: flex;
-        align-items: end;
-        flex-wrap: wrap;
-        gap: 12px;
-        padding-block: 12px;
-        padding-inline: 28px;
-        border-block-end: 1px solid var(--ortus-line);
-      }
-      form.invite label {
-        display: grid;
-        gap: 4px;
-        flex: 1;
-        font-size: 14px;
       }
       .e2e {
-        margin-inline-start: auto;
-        color: var(--ortus-teal);
-        font-size: 14px;
+        display: inline-flex;
+        align-items: center;
+        gap: 4px;
+        color: var(--ortus-lime);
       }
       .unverified {
         border: 0;
@@ -308,11 +359,93 @@ export class OrtusChatMain extends LitElement {
         background: #000;
         object-fit: cover;
       }
-      .emoji {
+      .verify-head {
         display: flex;
+        align-items: center;
         gap: 12px;
-        font-size: 36px;
+      }
+      .shield {
+        display: grid;
+        place-items: center;
+        flex: none;
+        inline-size: 44px;
+        block-size: 44px;
+        border-radius: 12px;
+        background: color-mix(in srgb, var(--ortus-lime) 12%, transparent);
+        color: var(--ortus-lime);
+      }
+      .shield svg {
+        inline-size: 20px;
+        block-size: 20px;
+      }
+      dialog.verify .lead {
+        margin: 0;
+        font-size: 15px;
+        line-height: 1.5;
+        color: var(--ortus-text);
+      }
+      .devices {
+        display: flex;
         flex-wrap: wrap;
+        align-items: center;
+        gap: 8px;
+        margin: 0;
+        font-size: 13px;
+        color: var(--ortus-text-3);
+      }
+      .device {
+        padding-block: 6px;
+        padding-inline: 10px;
+        border-radius: 8px;
+        border: 1px solid var(--ortus-line);
+        background: var(--ortus-surface);
+        overflow-wrap: anywhere;
+      }
+      ol.sas {
+        display: grid;
+        grid-template-columns: repeat(4, minmax(0, 1fr));
+        gap: 8px;
+        margin: 0;
+        padding: 0;
+        list-style: none;
+      }
+      ol.sas li {
+        display: grid;
+        justify-items: center;
+        gap: 2px;
+        padding-block: 12px;
+        padding-inline: 8px;
+        border-radius: 12px;
+        border: 1px solid var(--ortus-line-strong);
+        background: var(--ortus-surface);
+        text-align: center;
+      }
+      ol.sas .n {
+        font-size: 11px;
+        color: var(--ortus-text-3);
+      }
+      ol.sas .glyph {
+        font-size: 30px;
+        line-height: 1.2;
+      }
+      ol.sas .word {
+        font-size: 15px;
+        font-weight: 600;
+        overflow-wrap: anywhere;
+      }
+      .never {
+        margin: 0;
+        font-size: 13px;
+        color: var(--ortus-text-3);
+      }
+      .button.mismatch {
+        border-color: color-mix(in srgb, var(--ortus-red) 50%, transparent);
+        color: var(--ortus-red);
+      }
+      .button.match {
+        border-color: transparent;
+        background: var(--ortus-lime);
+        color: var(--ortus-bg);
       }
       .recovery-key {
         display: block;
@@ -327,16 +460,16 @@ export class OrtusChatMain extends LitElement {
       .feed {
         display: flex;
         flex-direction: column;
-        gap: 4px;
-        padding-block: 16px;
-        padding-inline: 28px;
+        gap: 6px;
+        padding-block: 18px;
+        padding-inline: 20px;
         overflow-y: auto;
       }
       .msg {
         position: relative;
         display: grid;
-        grid-template-columns: 40px minmax(0, 1fr);
-        gap: 14px;
+        grid-template-columns: 36px minmax(0, 1fr);
+        gap: 12px;
         padding-block: 10px;
         padding-inline: 8px;
         border-radius: 12px;
@@ -362,11 +495,14 @@ export class OrtusChatMain extends LitElement {
         accent-color: var(--ortus-accent);
       }
       .msg .who strong {
-        font-size: 16px;
+        font-size: 14px;
+      }
+      .who .muted {
+        font-size: 13px;
       }
       .msg p {
         margin-block: 4px 0;
-        font-size: 16px;
+        font-size: 15px;
         line-height: 1.5;
         white-space: pre-wrap;
         overflow-wrap: anywhere;
@@ -417,32 +553,61 @@ export class OrtusChatMain extends LitElement {
       }
       .reactions {
         display: flex;
+        flex-wrap: wrap;
+        align-items: center;
         gap: 6px;
-        margin-block-start: 6px;
+        margin-block-start: 8px;
       }
       .reactions button {
-        padding-block: 2px;
-        padding-inline: 8px;
-        border-radius: 999px;
+        min-block-size: 32px;
+        padding-block: 0;
+        padding-inline: 10px;
+        border-radius: 16px;
         border: 1px solid var(--ortus-line-strong);
         background: none;
-        color: var(--ortus-text);
+        color: var(--ortus-text-2);
         font: inherit;
         font-size: 13px;
+        font-weight: 500;
         cursor: pointer;
       }
       .reactions button.mine {
-        border-color: var(--ortus-accent);
+        border-color: var(--ortus-line-input);
+        background: var(--ortus-accent-soft);
+        color: var(--ortus-text);
       }
-      .replies {
-        margin-block-start: 6px;
+      .reactions .replies,
+      .reactions .replies.mine {
         border: 0;
         background: none;
-        padding: 0;
+        padding-inline: 4px;
         color: var(--ortus-accent);
-        font: inherit;
-        font-size: 14px;
-        cursor: pointer;
+      }
+      .reactions .replies:hover {
+        text-decoration: underline;
+      }
+      a.image {
+        display: grid;
+        inline-size: min(420px, 100%);
+        margin-block-start: 8px;
+        border-radius: 12px;
+        border: 1px solid var(--ortus-line-strong);
+        background: var(--ortus-surface-raised);
+        overflow: hidden;
+        color: var(--ortus-text-2);
+        text-decoration: none;
+      }
+      a.image img {
+        display: block;
+        inline-size: 100%;
+        block-size: 200px;
+        object-fit: cover;
+      }
+      a.image .caption {
+        padding-block: 8px;
+        padding-inline: 12px;
+        font-size: 12px;
+        overflow-wrap: anywhere;
       }
       .file {
         display: inline-flex;
@@ -483,23 +648,50 @@ export class OrtusChatMain extends LitElement {
         border-block-start: 1px solid var(--ortus-line);
       }
       form.compose {
-        display: grid;
+        display: flex;
+        align-items: center;
         gap: 8px;
-        margin-block: 0 24px;
-        margin-inline: 28px;
-        padding: 14px;
-        border-radius: 18px;
+        margin-block: 0 20px;
+        margin-inline: 20px;
+        padding: 8px;
+        border-radius: 14px;
         border: 1px solid var(--ortus-line-strong);
         background: var(--ortus-surface);
       }
       form.compose textarea {
+        flex: 1;
+        min-inline-size: 0;
+        max-block-size: 160px;
+        padding-block: 10px;
         border: 0;
         background: none;
         color: var(--ortus-text);
         font: inherit;
-        font-size: 16px;
+        font-size: 15px;
         resize: none;
         outline: none;
+        field-sizing: content;
+      }
+      form.compose .send {
+        inline-size: 44px;
+        block-size: 44px;
+        border: 0;
+        background: var(--ortus-accent);
+        color: var(--ortus-bg);
+      }
+      input.picker {
+        position: absolute;
+        inline-size: 1px;
+        block-size: 1px;
+        overflow: hidden;
+        clip-path: inset(50%);
+        opacity: 0;
+      }
+      .uploading,
+      .compose-error {
+        margin-block: -12px 12px;
+        margin-inline: 24px;
+        font-size: 13px;
       }
       .compose:focus-within {
         outline: 2px solid var(--ortus-accent, #8c9eff);
@@ -532,14 +724,6 @@ export class OrtusChatMain extends LitElement {
         justify-content: end;
         margin-block-start: 12px;
       }
-      .compose .row {
-        display: flex;
-        gap: 6px;
-        align-items: center;
-      }
-      .compose .send {
-        margin-inline-start: auto;
-      }
       .typing {
         min-block-size: 18px;
         margin-inline: 36px;
@@ -556,26 +740,39 @@ export class OrtusChatMain extends LitElement {
         display: flex;
         align-items: center;
         justify-content: space-between;
-        padding-block: 18px;
-        padding-inline: 20px;
-        border-block-end: 1px solid var(--ortus-line);
+        padding-block: 16px 8px;
+        padding-inline: 18px;
       }
       aside.thread header h2 {
+        flex: 1;
         margin: 0;
-        font-size: 16px;
+        font-size: 15px;
+        font-weight: 600;
       }
       .thread .list {
         display: grid;
         align-content: start;
-        gap: 16px;
-        padding: 20px;
+        gap: 14px;
+        padding-block: 6px 16px;
+        padding-inline: 18px;
         overflow-y: auto;
       }
+      .thread .excerpt {
+        margin: 0;
+        font-size: 13px;
+        color: var(--ortus-text-3);
+        overflow-wrap: anywhere;
+      }
       .thread .post strong {
-        font-size: 15px;
+        font-size: 13px;
+      }
+      .thread .post .who .muted {
+        font-size: 13px;
       }
       .thread .post p {
         margin-block: 4px 0;
+        font-size: 14px;
+        line-height: 1.5;
         white-space: pre-wrap;
         overflow-wrap: anywhere;
       }
@@ -594,8 +791,28 @@ export class OrtusChatMain extends LitElement {
       .thread form {
         display: grid;
         gap: 8px;
-        padding: 16px;
-        border-block-start: 1px solid var(--ortus-line);
+        padding-block: 8px 16px;
+        padding-inline: 18px;
+      }
+      .thread form textarea {
+        box-sizing: border-box;
+        inline-size: 100%;
+        min-block-size: 44px;
+        padding-block: 10px;
+        padding-inline: 14px;
+        border-radius: 12px;
+        border: 1px solid var(--ortus-line-strong);
+        background: var(--ortus-surface);
+        color: var(--ortus-text);
+        font-size: 14px;
+        resize: vertical;
+      }
+      .thread form .row {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
       }
       .thread form label {
         display: flex;
@@ -623,16 +840,303 @@ export class OrtusChatMain extends LitElement {
         color: var(--ortus-text);
       }
       dialog::backdrop {
-        background: rgb(0 0 0 / 0.55);
+        background: rgb(5 6 10 / 0.55);
+      }
+      dialog.glass {
+        inline-size: min(560px, calc(100vw - 32px));
+        box-sizing: border-box;
+        border-radius: 20px;
+        border-color: var(--ortus-glass-line);
+        background: var(--ortus-glass-strong);
+        box-shadow: var(--ortus-glass-shadow);
+        backdrop-filter: blur(24px);
       }
       dialog form {
         display: grid;
         gap: 14px;
         padding: 26px;
       }
+      dialog.glass form {
+        gap: 16px;
+        padding: 18px;
+      }
+      dialog.verify form {
+        gap: 18px;
+        padding: 24px;
+      }
       dialog h2 {
         margin: 0;
         font-size: 20px;
+      }
+      dialog.glass h2 {
+        font-size: 17px;
+        font-weight: 600;
+      }
+      dialog.verify h2 {
+        font-size: 18px;
+      }
+      .row.end {
+        display: flex;
+        flex-wrap: wrap;
+        justify-content: flex-end;
+        gap: 10px;
+      }
+      .dialog-head {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        padding-block: 16px 0;
+        padding-inline: 18px;
+      }
+      .dialog-head h2 {
+        flex: 1;
+      }
+      .quiet {
+        color: var(--ortus-text-3);
+        font-weight: 400;
+      }
+      .tabs {
+        display: flex;
+        gap: 4px;
+        margin-block: 12px 0;
+        margin-inline: 18px;
+        padding: 3px;
+        border-radius: 10px;
+        border: 1px solid var(--ortus-line);
+        background: var(--ortus-surface);
+      }
+      .tabs [role="tab"] {
+        flex: 1;
+        block-size: 38px;
+        border: 0;
+        border-radius: 8px;
+        background: none;
+        color: var(--ortus-text-3);
+        font: inherit;
+        font-size: 14px;
+        font-weight: 500;
+        cursor: pointer;
+      }
+      .tabs [role="tab"][aria-selected="true"] {
+        background: var(--ortus-hover);
+        color: var(--ortus-text);
+        font-weight: 600;
+      }
+      .tabs [role="tab"]:focus-visible {
+        outline: 2px solid var(--ortus-accent);
+        outline-offset: 1px;
+      }
+      dialog .field,
+      dialog label.field {
+        display: grid;
+        gap: 6px;
+        margin: 0;
+        font-size: 13px;
+        color: var(--ortus-text-2);
+      }
+      dialog .field > label {
+        margin: 0;
+      }
+      dialog.glass .input,
+      dialog.glass input.input {
+        background: var(--ortus-field);
+      }
+      fieldset.join {
+        display: grid;
+        gap: 8px;
+        margin: 0;
+        padding: 0;
+        border: 0;
+      }
+      fieldset.join legend {
+        margin-block-end: 6px;
+        padding: 0;
+        font-size: 13px;
+        color: var(--ortus-text-2);
+      }
+      dialog label.choice {
+        display: flex;
+        align-items: flex-start;
+        gap: 10px;
+        margin: 0;
+        padding: 12px;
+        border-radius: 12px;
+        border: 1px solid var(--ortus-line-strong);
+        color: var(--ortus-text);
+        cursor: pointer;
+      }
+      dialog label.choice:has(input:checked) {
+        border-color: var(--ortus-accent);
+        background: color-mix(in srgb, var(--ortus-accent) 8%, transparent);
+      }
+      label.choice input {
+        margin-block-start: 2px;
+      }
+      .choice-title {
+        display: block;
+        font-size: 14px;
+        font-weight: 500;
+      }
+      .choice-note {
+        display: block;
+        font-size: 13px;
+        color: var(--ortus-text-3);
+      }
+      dialog label.check {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        margin: 0;
+        font-size: 14px;
+        color: var(--ortus-text);
+      }
+      .chips {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 6px;
+        box-sizing: border-box;
+        min-block-size: 44px;
+        padding-block: 6px;
+        padding-inline: 8px;
+        border-radius: 10px;
+        border: 1px solid var(--ortus-line-input);
+        background: var(--ortus-field);
+      }
+      .chips:focus-within {
+        outline: 2px solid var(--ortus-accent);
+        outline-offset: 2px;
+      }
+      .chip {
+        display: inline-flex;
+        align-items: center;
+        gap: 4px;
+        block-size: 30px;
+        padding-inline: 10px 4px;
+        border-radius: 15px;
+        background: var(--ortus-surface-raised);
+        color: var(--ortus-text);
+        font-size: 13px;
+      }
+      .chip button {
+        display: grid;
+        place-items: center;
+        inline-size: 24px;
+        block-size: 24px;
+        padding: 0;
+        border: 0;
+        border-radius: 50%;
+        background: none;
+        color: var(--ortus-text-2);
+        font: inherit;
+        cursor: pointer;
+      }
+      .chip button:hover {
+        background: var(--ortus-hover);
+      }
+      .chips input.people {
+        flex: 1;
+        min-inline-size: 120px;
+        block-size: 30px;
+        padding: 0;
+        border: 0;
+        background: none;
+        outline: none;
+        font-size: 14px;
+      }
+      .chips input.people:focus-visible {
+        outline: none;
+      }
+      dialog ul.suggestions {
+        gap: 2px;
+        padding: 4px;
+        border-radius: 10px;
+        border: 1px solid var(--ortus-line-strong);
+        background: var(--ortus-surface-raised);
+      }
+      ul.suggestions[hidden] {
+        display: none;
+      }
+      ul.suggestions li {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 6px;
+        align-items: baseline;
+        min-block-size: 24px;
+        padding-block: 8px;
+        padding-inline: 10px;
+        border-radius: 8px;
+        font-size: 14px;
+        cursor: pointer;
+      }
+      ul.suggestions li[aria-selected="true"],
+      ul.suggestions li:hover {
+        background: var(--ortus-hover);
+      }
+      dialog.details {
+        margin-block: 0;
+        margin-inline: auto 0;
+        inline-size: min(380px, 100vw);
+        block-size: 100%;
+        max-block-size: 100%;
+        border-radius: 0;
+        border-block: 0;
+        border-inline-end: 0;
+      }
+      .details-body {
+        display: grid;
+        gap: 20px;
+        padding: 18px;
+      }
+      .details-body section {
+        display: grid;
+        gap: 8px;
+      }
+      .details-body h3 {
+        margin: 0;
+        font-size: 13px;
+        font-weight: 600;
+        color: var(--ortus-text-2);
+      }
+      .details-body p {
+        margin: 0;
+        font-size: 14px;
+      }
+      dialog.details form.topic,
+      dialog.details form.invite {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: end;
+        gap: 8px;
+        padding: 0;
+      }
+      form.topic .input {
+        flex: 1 1 180px;
+      }
+      form.invite label {
+        flex: 1 1 180px;
+        margin: 0;
+      }
+      dialog ul.people-list {
+        gap: 4px;
+        max-block-size: 320px;
+      }
+      ul.people-list li {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        min-block-size: 36px;
+        font-size: 14px;
+      }
+      ul.people-list .who-name {
+        flex: 1;
+        min-inline-size: 0;
+        overflow-wrap: anywhere;
+      }
+      .button.danger-line {
+        justify-self: start;
+        border-color: color-mix(in srgb, var(--ortus-red) 50%, transparent);
+        color: var(--ortus-red);
       }
       dialog label {
         display: grid;
@@ -687,24 +1191,30 @@ export class OrtusChatMain extends LitElement {
           min-block-size: 44px;
         }
         main > header {
-          flex-wrap: wrap;
           gap: 8px;
           padding-block: 10px;
           padding-inline: 12px;
         }
-        main > header h1 {
-          flex: 1;
-          min-inline-size: 0;
-          overflow-wrap: anywhere;
+        main > header .title {
+          flex: 1 1 0;
         }
-        main > header > :nth-child(1 of .button) {
-          margin-inline-start: 0;
+        .reactions button,
+        .chip button,
+        .tabs [role="tab"],
+        ul.suggestions li {
+          min-block-size: 44px;
         }
-        .e2e {
-          margin-inline-start: 0;
+        .chip {
+          block-size: auto;
+          min-block-size: 44px;
+          border-radius: 22px;
         }
-        form.invite {
-          padding-inline: 12px;
+        .chip button {
+          inline-size: 44px;
+          block-size: 44px;
+        }
+        ol.sas {
+          grid-template-columns: repeat(3, minmax(0, 1fr));
         }
         .feed {
           padding-inline: 8px;
@@ -730,6 +1240,7 @@ export class OrtusChatMain extends LitElement {
         form.compose {
           margin-block: 0 12px;
           margin-inline: 12px;
+          padding: 4px;
         }
         .typing,
         .label {
@@ -765,7 +1276,27 @@ export class OrtusChatMain extends LitElement {
   @state() private error = "";
   /** Why the rooms could not be loaded (shown only while none are on screen). */
   @state() private roomsFailed = "";
-  @state() private creating: "channel" | "private" | "direct" | null = null;
+  /** The new-conversation dialog, on its New room or Direct message tab. */
+  @state() private creating: "room" | "direct" | null = null;
+  /** A new room is private (only people invited), or open to everyone here. */
+  @state() private newPrivate = true;
+  /** The people picked in it, the suggestions for what is typed, and the one marked. */
+  @state() private picks: Pick[] = [];
+  @state() private suggestions: Pick[] = [];
+  @state() private suggested = -1;
+  private suggestTimer = 0;
+  /** Whether the policy allows end-to-end rooms (the dialog offers them only then). */
+  @state() private encryptedAllowed = false;
+  /** The organisation's name ("Everyone at …"). */
+  @state() private orgName = "";
+  /** The Room details panel. */
+  @state() private detailsOpen = false;
+  /** A file going up into Drive (its name), and what is known of files shown. */
+  @state() private uploading = "";
+  @state() private fileInfo: Record<string, { size?: number; noThumb?: boolean }> = {};
+  private described = new Set<string>();
+  /** When the other device in a verification was added (from the server, when it says). */
+  @state() private otherAdded: { id: string; at: number } | null = null;
   @state() private directory: RoomItem[] | null = null;
   @state() private taskFor: Message | null = null;
   @state() private projects: { id: string; name: string }[] = [];
@@ -774,7 +1305,6 @@ export class OrtusChatMain extends LitElement {
   @state() private tasksInstalled = false;
   /** Whether this installation federates (Matrix). */
   @state() private federation = false;
-  @state() private inviting = false;
   /** On a phone: the open room (or its thread) instead of the room list. */
   @state() private detail = false;
   /** Whether calls are installed, and how many are in the open room's call. */
@@ -842,9 +1372,13 @@ export class OrtusChatMain extends LitElement {
     call<{ federation?: boolean; encryptedRooms?: boolean }>("GET", "/chat/policy")
       .then((r) => {
         this.federation = !!r.federation;
+        this.encryptedAllowed = !!r.encryptedRooms;
         // This device's key, so members can give it room keys.
         if (r.encryptedRooms || this.rooms.some((x) => x.encrypted)) void this.sealer?.ready().catch(() => undefined);
       })
+      .catch(() => undefined);
+    call<{ name?: string }>("GET", "/site")
+      .then((r) => (this.orgName = r.name ?? ""))
       .catch(() => undefined);
     call<{ apps: { id: string }[] }>("GET", "/apps")
       .then((r) => {
@@ -1007,6 +1541,7 @@ export class OrtusChatMain extends LitElement {
       this.sealer = new Sealer(r.me);
       this.sealer.onVerification = (v) => {
         this.verification = v;
+        if (v.state === "emoji") void this.loadOtherDevice(v);
         // The camera only while their code can still be scanned.
         if (this.scanning && (v.id !== this.scanning || (v.state !== "qr" && v.state !== "ready"))) this.stopScan();
         if (v.state === "done" && this.current) void this.syncKeys(this.current);
@@ -1024,6 +1559,7 @@ export class OrtusChatMain extends LitElement {
 
   private async open(id: string, thread?: string, show = true): Promise<void> {
     this.error = "";
+    if (id !== this.current) this.detailsOpen = false;
     this.current = id;
     this.detail = show;
     this.inCall = 0;
@@ -1251,14 +1787,16 @@ export class OrtusChatMain extends LitElement {
           </form>
         </dialog>`
       : nothing}${v
-      ? html`<dialog class="modal" aria-label=${t(this.localize, "verifyTitle")} @close=${() => {
+      ? html`<dialog class="modal glass verify" aria-labelledby="verify-title" @close=${() => {
           this.stopScan();
           this.scanNote = "";
           if (this.verification && this.verification.state !== "done" && this.verification.state !== "unsigned" && this.verification.state !== "cancelled") void this.sealer?.cancelVerification(this.verification.id);
           this.verification = null;
         }}>
           <form method="dialog">
-            <h2>${t(this.localize, "verifyTitle")}</h2>
+            ${v.state === "emoji"
+              ? html`<div class="verify-head"><span class="shield">${lockIcon}</span><h2 id="verify-title">${v.user === this.me ? t(this.localize, "verifyOwnTitle") : t(this.localize, "verifyWhoTitle", { name: name(v.user) })}</h2></div>`
+              : html`<h2 id="verify-title">${t(this.localize, "verifyTitle")}</h2>`}
             ${v.state === "requested"
               ? html`<p role="status">${t(this.localize, "verifyRequested", { name: name(v.user) })}</p>`
               : v.state === "incoming"
@@ -1283,10 +1821,7 @@ export class OrtusChatMain extends LitElement {
                 : v.state === "waiting"
                   ? html`<p role="status">${t(this.localize, v.scannedTheirs ? "verifyScannedWait" : "verifyWaiting")}</p>`
                   : v.state === "emoji"
-                    ? html`<p>${t(this.localize, "verifyCompare")}</p>
-                        <p class="emoji" data-testid="verify-emoji">${(v.emoji ?? []).map((n) => html`<span>${EMOJI[n]}</span>`)}</p>
-                        <div class="row"><button type="button" class="button" @click=${() => void this.sealer?.confirmEmoji(v.id, false)}>${t(this.localize, "verifyDifferent")}</button>
-                        <button type="button" class="button primary" @click=${() => void this.sealer?.confirmEmoji(v.id, true)}>${t(this.localize, "verifySame")}</button></div>`
+                    ? this.emojiStep(v, name(v.user))
                     : v.state === "done"
                       ? html`<p role="status">${t(this.localize, "verifyDone")}</p>`
                       : v.state === "unsigned"
@@ -1296,6 +1831,41 @@ export class OrtusChatMain extends LitElement {
           </form>
         </dialog>`
       : nothing}`;
+  }
+
+  /** The seven emoji to compare, numbered and named, with both devices and the warning (board ChatVerify). */
+  private emojiStep(v: VerificationView, who: string) {
+    const own = v.user === this.me;
+    const device = v.device ?? "";
+    const added = this.otherAdded && this.otherAdded.id === `${v.user}|${device}` && this.otherAdded.at ? new Intl.DateTimeFormat(lang(), { dateStyle: "medium" }).format(new Date(this.otherAdded.at)) : "";
+    const theirs = own ? t(this.localize, "verifyYourDevice", { device }) : t(this.localize, "verifyTheirDevice", { name: who, device });
+    const here = browserName();
+    return html`<p class="lead">${t(this.localize, own ? "verifyLeadOwn" : "verifyLead", { name: who, device })}</p>
+      <p class="devices">
+        <span class="device">${here ? t(this.localize, "verifyThisBrowserIs", { browser: here }) : t(this.localize, "verifyThisBrowser")}</span>
+        <span aria-hidden="true">·</span>
+        <span class="device">${added ? t(this.localize, "verifyDeviceAdded", { device: theirs, date: added }) : theirs}</span>
+      </p>
+      <ol class="sas" data-testid="verify-emoji" aria-label=${t(this.localize, "verifyEmojiLabel")}>
+        ${(v.emoji ?? []).map(
+          (n, i) => html`<li><span class="n">${i + 1}</span><span class="glyph" aria-hidden="true">${EMOJI[n]}</span><span class="word" lang="en">${EMOJI_NAMES[n]}</span></li>`,
+        )}
+      </ol>
+      <p class="never">${t(this.localize, "verifyNever")}</p>
+      <div class="row end">
+        <button type="button" class="button mismatch" @click=${() => void this.sealer?.confirmEmoji(v.id, false)}>${t(this.localize, "verifyDifferent")}</button>
+        <button type="button" class="button match" @click=${() => void this.sealer?.confirmEmoji(v.id, true)}>${t(this.localize, "verifySame")}</button>
+      </div>`;
+  }
+
+  /** When the other device was added, if the server says (asked once per verification). */
+  private async loadOtherDevice(v: VerificationView): Promise<void> {
+    const key = `${v.user}|${v.device ?? ""}`;
+    if (!v.device || this.otherAdded?.id === key) return;
+    this.otherAdded = { id: key, at: 0 };
+    const keys = await call<{ devices?: { device: string; addedAt?: number | null }[] }>("GET", `/chat/keys?user=${encodeURIComponent(v.user)}`).catch(() => null);
+    const at = keys?.devices?.find((d) => d.device === v.device)?.addedAt ?? 0;
+    if (this.otherAdded?.id === key) this.otherAdded = { id: key, at };
   }
 
   private recoveryDialog() {
@@ -1420,7 +1990,7 @@ export class OrtusChatMain extends LitElement {
   }
 
   /** Editing or deleting a message asks in a dialog of its own. */
-  @state() private asking: { kind: "edit" | "delete"; m: Message; text: string } | null = null;
+  @state() private asking: { kind: "edit" | "delete"; m: Message; text: string } | { kind: "leave"; room: RoomItem; text: string } | null = null;
 
   private async edit(m: Message): Promise<void> {
     this.asking = { kind: "edit", m, text: m.text };
@@ -1444,6 +2014,10 @@ export class OrtusChatMain extends LitElement {
     const asked = this.asking;
     if (!asked) return;
     this.closeAsk();
+    if (asked.kind === "leave") {
+      await this.leave(asked.room.id);
+      return;
+    }
     if (asked.kind === "delete") {
       await call("DELETE", `/chat/messages/${encodeURIComponent(asked.m.id)}`);
       await this.refresh(asked.m.id);
@@ -1458,13 +2032,13 @@ export class OrtusChatMain extends LitElement {
     if (!a) return nothing;
     return html`<dialog class="ask" aria-labelledby="ask-title" @cancel=${() => (this.asking = null)}>
       <form method="dialog" @submit=${this.answerAsk}>
-        <h2 id="ask-title">${t(this.localize, a.kind === "edit" ? "editMessage" : "deleteSure")}</h2>
+        <h2 id="ask-title">${a.kind === "leave" ? t(this.localize, "leaveSure", { room: this.roomName(a.room) }) : t(this.localize, a.kind === "edit" ? "editMessage" : "deleteSure")}</h2>
         ${a.kind === "edit"
           ? html`<textarea aria-label=${t(this.localize, "editMessage")} .value=${a.text} @input=${(e: InputEvent) => (this.asking = { ...a, text: (e.target as HTMLTextAreaElement).value })}></textarea>`
           : nothing}
         <div class="ask-actions">
           <button type="button" @click=${() => this.closeAsk()}>${t(this.localize, "cancel")}</button>
-          <button type="submit" class=${a.kind === "delete" ? "danger" : "primary"}>${t(this.localize, a.kind === "edit" ? "save" : "delete")}</button>
+          <button type="submit" class=${a.kind === "edit" ? "primary" : "danger"}>${t(this.localize, a.kind === "edit" ? "save" : a.kind === "leave" ? "leave" : "delete")}</button>
         </div>
       </form>
     </dialog>`;
@@ -1483,20 +2057,204 @@ export class OrtusChatMain extends LitElement {
     e.preventDefault();
     const form = e.target as HTMLFormElement;
     const get = (n: string) => (form.elements.namedItem(n) as HTMLInputElement | null)?.value ?? "";
+    const direct = this.creating === "direct";
+    // What is still typed counts as picked.
+    const typed = form.querySelector<HTMLInputElement>("input.people")?.value.trim() ?? "";
+    if (typed) this.pick({ name: typed, email: typed });
+    if (direct && this.picks.length !== 1) {
+      this.error = t(this.localize, "directOnePerson");
+      return;
+    }
     try {
       const r = await call<{ id: string }>("POST", "/chat/rooms", {
-        kind: this.creating,
-        name: get("name"),
-        topic: get("topic"),
-        members: get("members").split(/[\s,;]+/).filter(Boolean),
+        kind: direct ? "direct" : this.newPrivate ? "private" : "channel",
+        name: direct ? "" : get("name"),
+        topic: direct ? "" : get("topic"),
+        members: this.picks.map((p) => p.email),
         encrypted: (form.elements.namedItem("encrypted") as HTMLInputElement | null)?.checked ?? false,
       });
-      this.creating = null;
+      this.closeNew();
       await this.loadRooms();
       await this.open(r.id);
     } catch (err) {
       this.error = err instanceof ApiError ? err.message : String(err);
     }
+  }
+
+  /** Opens the new-conversation dialog on a tab, asking again whether end-to-end rooms are allowed. */
+  private startNew(kind: "room" | "direct"): void {
+    this.error = "";
+    this.picks = [];
+    this.suggestions = [];
+    this.newPrivate = true;
+    this.creating = kind;
+    void call<{ encryptedRooms?: boolean }>("GET", "/chat/policy")
+      .then((r) => (this.encryptedAllowed = !!r.encryptedRooms))
+      .catch(() => undefined);
+  }
+
+  private closeNew(): void {
+    this.creating = null;
+    this.error = "";
+    this.picks = [];
+    this.suggestions = [];
+    this.suggested = -1;
+    window.clearTimeout(this.suggestTimer);
+  }
+
+  private async switchKind(kind: "room" | "direct"): Promise<void> {
+    if (this.creating === kind) return;
+    this.creating = kind;
+    this.error = "";
+    // A direct message is with one person.
+    if (kind === "direct") this.picks = this.picks.slice(0, 1);
+    await this.updateComplete;
+    this.renderRoot.querySelector<HTMLElement>(`#tab-${kind}`)?.focus();
+  }
+
+  /** The tabs, by arrow keys (Home and End too), as a tab list goes. */
+  private tabKeys(e: KeyboardEvent): void {
+    const rtl = getComputedStyle(this).direction === "rtl";
+    const next = rtl ? "ArrowLeft" : "ArrowRight";
+    const prev = rtl ? "ArrowRight" : "ArrowLeft";
+    if (![next, prev, "Home", "End"].includes(e.key)) return;
+    e.preventDefault();
+    const kind = e.key === "Home" ? "room" : e.key === "End" ? "direct" : this.creating === "room" ? "direct" : "room";
+    void this.switchKind(kind);
+  }
+
+  private pick(p: Pick): void {
+    const email = p.email.trim();
+    if (!email || this.picks.some((x) => x.email.toLowerCase() === email.toLowerCase())) return;
+    this.picks = this.creating === "direct" ? [{ ...p, email }] : [...this.picks, { ...p, email }];
+    this.suggestions = [];
+    this.suggested = -1;
+    const input = this.renderRoot.querySelector<HTMLInputElement>("input.people");
+    if (input) input.value = "";
+  }
+
+  private unpick(p: Pick): void {
+    this.picks = this.picks.filter((x) => x !== p);
+    void this.updateComplete.then(() => this.renderRoot.querySelector<HTMLInputElement>("input.people")?.focus());
+  }
+
+  /** Colleagues whose name or address has what is typed (asked a moment after typing stops). */
+  private peopleInput(e: InputEvent): void {
+    const input = e.target as HTMLInputElement;
+    // A comma or semicolon ends an address.
+    if (/[,;]/.test(input.value)) {
+      for (const part of input.value.split(/[,;]/).map((x) => x.trim()).filter(Boolean)) this.pick({ name: part, email: part });
+      return;
+    }
+    const q = input.value.trim();
+    window.clearTimeout(this.suggestTimer);
+    if (!q) {
+      this.suggestions = [];
+      this.suggested = -1;
+      return;
+    }
+    this.suggestTimer = window.setTimeout(async () => {
+      const r = await call<{ people: Pick[] }>("GET", `/chat/people?q=${encodeURIComponent(q)}`).catch(() => ({ people: [] as Pick[] }));
+      if (input.value.trim() !== q) return;
+      this.suggestions = r.people.filter((p) => !this.picks.some((x) => x.email.toLowerCase() === p.email.toLowerCase()));
+      this.suggested = this.suggestions.length ? 0 : -1;
+    }, 150);
+  }
+
+  private peopleKeys(e: KeyboardEvent): void {
+    const input = e.target as HTMLInputElement;
+    const n = this.suggestions.length;
+    if (e.key === "ArrowDown" && n) {
+      e.preventDefault();
+      this.suggested = (this.suggested + 1) % n;
+    } else if (e.key === "ArrowUp" && n) {
+      e.preventDefault();
+      this.suggested = (this.suggested - 1 + n) % n;
+    } else if (e.key === "Escape" && n) {
+      // Closes the suggestions, not the dialog.
+      e.preventDefault();
+      e.stopPropagation();
+      this.suggestions = [];
+      this.suggested = -1;
+    } else if (e.key === "Enter" && (input.value.trim() || n)) {
+      e.preventDefault();
+      const chosen = this.suggestions[this.suggested];
+      if (chosen) this.pick(chosen);
+      else this.pick({ name: input.value.trim(), email: input.value.trim() });
+    } else if (e.key === "Backspace" && !input.value && this.picks.length) {
+      this.picks = this.picks.slice(0, -1);
+    }
+  }
+
+  private newDialog() {
+    const kind = this.creating;
+    if (!kind) return nothing;
+    const direct = kind === "direct";
+    const full = direct && this.picks.length >= 1;
+    const active = this.suggestions[this.suggested];
+    return html`<dialog class="modal glass new" aria-labelledby="new-title" @close=${() => this.closeNew()}>
+      <div class="dialog-head">
+        <h2 id="new-title">${t(this.localize, "newConversation")}</h2>
+        <button type="button" class="icon plain" aria-label=${t(this.localize, "close")} @click=${() => this.closeNew()}>×</button>
+      </div>
+      <div class="tabs" role="tablist" aria-label=${t(this.localize, "conversationKind")} @keydown=${this.tabKeys}>
+        <button type="button" role="tab" id="tab-room" aria-controls="new-form" aria-selected=${direct ? "false" : "true"} tabindex=${direct ? -1 : 0} @click=${() => this.switchKind("room")}>${t(this.localize, "newRoom")}</button>
+        <button type="button" role="tab" id="tab-direct" aria-controls="new-form" aria-selected=${direct ? "true" : "false"} tabindex=${direct ? 0 : -1} @click=${() => this.switchKind("direct")}>${t(this.localize, "directMessage")}</button>
+      </div>
+      <form id="new-form" role="tabpanel" aria-labelledby=${direct ? "tab-direct" : "tab-room"} @submit=${this.createRoom}>
+        ${direct
+          ? nothing
+          : html`<label class="field">${t(this.localize, "roomName")}<input class="input" name="name" required autofocus autocomplete="off" /></label>
+              <label class="field"><span>${t(this.localize, "roomTopic")} <span class="quiet">${t(this.localize, "optional")}</span></span><input class="input" name="topic" autocomplete="off" /></label>
+              <fieldset class="join">
+                <legend>${t(this.localize, "whoCanJoin")}</legend>
+                <label class="choice"><input type="radio" name="visibility" value="private" .checked=${this.newPrivate} @change=${() => (this.newPrivate = true)} /><span><span class="choice-title">${t(this.localize, "joinPrivate")}</span><span class="choice-note">${t(this.localize, "joinPrivateNote")}</span></span></label>
+                <label class="choice"><input type="radio" name="visibility" value="channel" .checked=${!this.newPrivate} @change=${() => (this.newPrivate = false)} /><span><span class="choice-title">${this.orgName ? t(this.localize, "joinEveryone", { org: this.orgName }) : t(this.localize, "joinEveryoneHere")}</span><span class="choice-note">${t(this.localize, "joinEveryoneNote")}</span></span></label>
+              </fieldset>`}
+        ${this.encryptedAllowed
+          ? html`<label class="check"><input type="checkbox" name="encrypted" /><span>${t(this.localize, "encryptedOption")} <span class="quiet">· ${t(this.localize, "encryptedOptionNote")}</span></span></label>`
+          : nothing}
+        <div class="field">
+          <label for="people-input">${t(this.localize, direct ? "directWith" : "invitePeople")}</label>
+          <div class="chips">
+            ${this.picks.map(
+              (p) => html`<span class="chip">${p.name === p.email ? p.email : p.name}<button type="button" aria-label=${t(this.localize, "removePerson", { name: p.name })} @click=${() => this.unpick(p)}>×</button></span>`,
+            )}
+            <input
+              id="people-input"
+              class="people"
+              role="combobox"
+              aria-autocomplete="list"
+              aria-expanded=${this.suggestions.length ? "true" : "false"}
+              aria-controls="people-list"
+              aria-activedescendant=${active ? `person-${this.suggested}` : ""}
+              autocomplete="off"
+              ?autofocus=${direct}
+              ?hidden=${full}
+              placeholder=${t(this.localize, "nameOrEmail")}
+              @input=${this.peopleInput}
+              @keydown=${this.peopleKeys}
+              @blur=${(e: FocusEvent) => {
+                const v = (e.target as HTMLInputElement).value.trim();
+                if (v && !this.suggestions.length) this.pick({ name: v, email: v });
+              }}
+            />
+          </div>
+          <ul class="suggestions" id="people-list" role="listbox" aria-label=${t(this.localize, "suggestions")} ?hidden=${!this.suggestions.length}>
+            ${this.suggestions.map(
+              (p, i) => html`<li id=${`person-${i}`} role="option" aria-selected=${i === this.suggested ? "true" : "false"} @mousedown=${(e: Event) => e.preventDefault()} @click=${() => this.pick(p)}>
+                <span>${p.name}</span> <span class="quiet">${p.email}</span>
+              </li>`,
+            )}
+          </ul>
+        </div>
+        ${this.error ? html`<p class="error" role="alert">${this.error}</p>` : nothing}
+        <div class="row end">
+          <button type="button" class="button" @click=${() => this.closeNew()}>${t(this.localize, "cancel")}</button>
+          <button class="button primary">${t(this.localize, direct ? "startConversation" : "createRoom")}</button>
+        </div>
+      </form>
+    </dialog>`;
   }
 
   private async browse(): Promise<void> {
@@ -1525,11 +2283,111 @@ export class OrtusChatMain extends LitElement {
     this.error = "";
     try {
       await call("PATCH", `/chat/rooms/${encodeURIComponent(id)}`, { invite: people });
-      this.inviting = false;
+      field.value = "";
       await this.open(id);
     } catch (err) {
       this.error = (err as Error).message;
     }
+  }
+
+  private async saveTopic(e: Event, id: string): Promise<void> {
+    e.preventDefault();
+    const topic = ((e.target as HTMLFormElement).elements.namedItem("topic") as HTMLInputElement).value;
+    this.error = "";
+    try {
+      await call("PATCH", `/chat/rooms/${encodeURIComponent(id)}`, { topic });
+      await this.loadRooms();
+    } catch (err) {
+      this.error = (err as Error).message;
+    }
+  }
+
+  /** Leaving asks first, in the page's own dialog. */
+  private async askLeave(): Promise<void> {
+    const room = this.room();
+    if (!room) return;
+    this.detailsOpen = false;
+    this.asking = { kind: "leave", room, text: "" };
+    await this.updateComplete;
+    this.renderRoot.querySelector<HTMLDialogElement>("dialog.ask")?.showModal();
+  }
+
+  private async leave(id: string): Promise<void> {
+    try {
+      await call("POST", `/chat/rooms/${encodeURIComponent(id)}/leave`);
+    } catch (err) {
+      this.error = (err as Error).message;
+      return;
+    }
+    this.current = null;
+    this.thread = null;
+    this.detail = false;
+    this.members = [];
+    this.messages = [];
+    const url = new URL(location.href);
+    url.searchParams.delete("room");
+    url.searchParams.delete("thread");
+    history.replaceState(null, "", url);
+    await this.loadRooms().catch(() => undefined);
+    const next = this.rooms.find((r) => r.state === "join")?.id;
+    if (next) await this.open(next, undefined, false);
+  }
+
+  /** Room details: topic, members (and inviting), partners, notifications, leaving. */
+  private detailsPanel() {
+    const room = this.room();
+    if (!this.detailsOpen || !room) return nothing;
+    const close = () => ((this.detailsOpen = false), (this.error = ""));
+    const shown = this.members.filter((m) => m.state === "join" || m.state === "invite");
+    const joined = room.state === "join";
+    return html`<dialog class="modal glass details" aria-labelledby="details-title" @close=${close}>
+      <div class="dialog-head">
+        <h2 id="details-title">${t(this.localize, "roomDetails")}</h2>
+        <button type="button" class="icon plain" aria-label=${t(this.localize, "close")} @click=${close}>×</button>
+      </div>
+      <div class="details-body">
+        ${room.kind === "direct"
+          ? nothing
+          : html`<section aria-labelledby="details-topic">
+              <h3 id="details-topic">${t(this.localize, "roomTopic")}</h3>
+              ${joined
+                ? html`<form class="topic" @submit=${(e: Event) => this.saveTopic(e, room.id)}>
+                    <input class="input" name="topic" aria-labelledby="details-topic" .value=${room.topic} maxlength="500" autocomplete="off" />
+                    <button class="button">${t(this.localize, "save")}</button>
+                  </form>`
+                : html`<p>${room.topic || t(this.localize, "noTopic")}</p>`}
+            </section>`}
+        <section aria-labelledby="details-members">
+          <h3 id="details-members">${t(this.localize, "members", { count: shown.filter((m) => m.state === "join").length })}</h3>
+          <ul class="people-list">
+            ${shown.map(
+              (m) => html`<li>${this.avatar(m.id)}<span class="who-name">${m.id === this.me ? t(this.localize, "you") : this.name(m.id)}</span>${m.role === "owner"
+                  ? html`<span class="quiet">${t(this.localize, "owner")}</span>`
+                  : m.state === "invite"
+                    ? html`<span class="quiet">${t(this.localize, "invited")}</span>`
+                    : nothing}</li>`,
+            )}
+          </ul>
+          ${room.kind !== "direct" && joined
+            ? html`<form class="invite" @submit=${(e: Event) => this.invite(e, room.id)}>
+                <label>${t(this.localize, "invite")}<input class="input" name="people" required autocomplete="off" placeholder=${room.federated ? t(this.localize, "addressesOrPartners") : t(this.localize, "addresses")} /></label>
+                <button class="button primary">${t(this.localize, "inviteButton")}</button>
+              </form>`
+            : nothing}
+        </section>
+        ${room.federated
+          ? html`<p class="shared">${t(this.localize, "sharedWithPartners")} <code>${room.roomId ?? ""}</code></p>`
+          : this.federation && room.kind !== "direct" && !room.encrypted && this.isOwner()
+            ? html`<p><button class="button" @click=${() => this.share(room.id)}>${t(this.localize, "shareWithPartners")}</button></p>`
+            : nothing}
+        <section aria-labelledby="details-notifications">
+          <h3 id="details-notifications">${t(this.localize, "notifications")}</h3>
+          <p class="quiet">${t(this.localize, room.kind === "direct" ? "notificationsDirect" : "notificationsRoom")}</p>
+        </section>
+        ${this.error ? html`<p class="error" role="alert">${this.error}</p>` : nothing}
+        ${joined ? html`<button class="button danger-line" @click=${() => void this.askLeave()}>${t(this.localize, room.kind === "direct" ? "leaveConversation" : "leaveRoom")}</button>` : nothing}
+      </div>
+    </dialog>`;
   }
 
   private async join(id: string): Promise<void> {
@@ -1584,6 +2442,58 @@ export class OrtusChatMain extends LitElement {
     await this.loadMessages(this.current);
   }
 
+  /** The person's "Chat files" folder in Drive (made when missing). */
+  private async chatFolder(): Promise<string> {
+    const names = [t(this.localize, "chatFilesFolder"), "Chat files"];
+    const root = await call<{ items: { id: string; name: string; kind: string }[] }>("GET", "/drive/items");
+    const found = names.map((n) => root.items.find((i) => i.kind === "folder" && i.name === n)).find(Boolean);
+    if (found) return found.id;
+    return (await call<{ id: string }>("POST", "/drive/folders", { name: names[0] })).id;
+  }
+
+  /**
+   * Attach: a file from this device goes up into the person's Drive, in
+   * "Chat files", in parts, then into the room as a Drive file message
+   * (never into an end-to-end room: a link is plain text).
+   */
+  private async attach(e: Event): Promise<void> {
+    const input = e.target as HTMLInputElement;
+    const file = input.files?.[0];
+    input.value = "";
+    const current = this.current;
+    if (!file || !current) return;
+    this.error = "";
+    if (this.room()?.encrypted || (await this.sealer?.pinned(current).catch(() => false))) {
+      this.error = t(this.localize, "notSealed");
+      return;
+    }
+    this.uploading = file.name;
+    try {
+      const parent = await this.chatFolder();
+      const mime = file.type || "application/octet-stream";
+      const up = await call<{ id: string; partSize?: number }>("POST", "/drive/uploads", { name: file.name, size: file.size, mime, parent });
+      const part = up.partSize && up.partSize > 0 ? up.partSize : 16 * 1024 * 1024;
+      const path = `/api/v1/drive/uploads/${encodeURIComponent(up.id)}`;
+      for (let i = 0, at = 0; at < file.size || i === 0; i++, at += part) {
+        const r = await fetch(`${path}/parts/${i}`, { method: "PUT", headers: { "X-Requested-With": "ortus", "Content-Type": "application/octet-stream" }, body: file.slice(at, at + part) });
+        if (!r.ok) {
+          const body = (await r.json().catch(() => null)) as { error?: { message?: string } } | null;
+          throw new Error(body?.error?.message ?? r.statusText);
+        }
+      }
+      const item = await call<{ id: string }>("POST", `/drive/uploads/${encodeURIComponent(up.id)}/finish`);
+      if (this.current !== current) return;
+      await call("POST", `/chat/rooms/${encodeURIComponent(current)}/messages`, { text: "", file: item.id });
+      await this.loadMessages(current);
+      await this.updateComplete;
+      this.scrollDown();
+    } catch (err) {
+      this.error = t(this.localize, "uploadFailed", { name: file.name, reason: err instanceof Error ? err.message : String(err) });
+    } finally {
+      this.uploading = "";
+    }
+  }
+
   private avatar(id: string, big = false): TemplateResult {
     const n = this.name(id);
     const person = this.people[id];
@@ -1610,11 +2520,12 @@ export class OrtusChatMain extends LitElement {
         ${m.decision && inThread
           ? html`<div class="decision" role="note"><small>${t(this.localize, "decisionRecorded")}</small>${this.body(m)}</div>`
           : this.body(m)}
-        ${m.file ? html`<a class="file" href=${`/drive?file=${encodeURIComponent(m.file.id)}`}><i>${(m.file.name.split(".").pop() ?? "").slice(0, 4).toUpperCase()}</i><span>${m.file.name}</span></a>` : nothing}
-        ${m.reactions.length
-          ? html`<div class="reactions">${m.reactions.map((r) => html`<button class=${r.who.includes(this.me) ? "mine" : ""} aria-label=${t(this.localize, "reactedWith", { key: r.key, count: r.who.length })} @click=${() => this.react(m, r.key)}>${r.key} ${r.who.length}</button>`)}</div>`
+        ${m.file ? this.fileOf(m.file) : nothing}
+        ${m.reactions.length || (!inThread && m.replies)
+          ? html`<div class="reactions">${m.reactions.map((r) => html`<button class=${r.who.includes(this.me) ? "mine" : ""} aria-pressed=${r.who.includes(this.me) ? "true" : "false"} aria-label=${t(this.localize, "reactedWith", { key: r.key, count: r.who.length })} @click=${() => this.react(m, r.key)}>${r.key} · ${r.who.length}</button>`)}${!inThread && m.replies
+              ? html`<button class="replies" @click=${() => this.openThread(m.id)}>${t(this.localize, "replies", { count: m.replies })}</button>`
+              : nothing}</div>`
           : nothing}
-        ${!inThread && m.replies ? html`<button class="replies" @click=${() => this.openThread(m.id)}>${t(this.localize, "replies", { count: m.replies })}</button>` : nothing}
         ${m.decision && inThread && this.tasksInstalled
           ? html`<button class="button wide" @click=${() => this.startTask(m)}>${t(this.localize, "turnIntoTask")}</button>${this.taskMade ? html`<a href=${`/tasks?task=${encodeURIComponent(this.taskMade)}`}>${t(this.localize, "taskMade")}</a>` : nothing}`
           : nothing}
@@ -1629,22 +2540,31 @@ export class OrtusChatMain extends LitElement {
     </article>`;
   }
 
+  /** A Drive file in a message: an image shows its thumbnail with its name and size; anything else (or an image without one) is a chip. */
+  private fileOf(f: { id: string; name: string; mime: string }): TemplateResult {
+    const href = `/drive?file=${encodeURIComponent(f.id)}`;
+    const info = this.fileInfo[f.id];
+    if (f.mime.startsWith("image/") && !info?.noThumb) {
+      if (!this.described.has(f.id)) {
+        this.described.add(f.id);
+        queueMicrotask(() => void this.describeFile(f.id));
+      }
+      return html`<a class="image" href=${href}>
+        <img src=${`/api/v1/drive/items/${encodeURIComponent(f.id)}/thumbnail`} alt="" loading="lazy" @error=${() => (this.fileInfo = { ...this.fileInfo, [f.id]: { ...this.fileInfo[f.id], noThumb: true } })} />
+        <span class="caption">${f.name}${info?.size !== undefined ? ` · ${fileSize(info.size)}` : ""}</span>
+      </a>`;
+    }
+    return html`<a class="file" href=${href}><i>${(f.name.split(".").pop() ?? "").slice(0, 4).toUpperCase()}</i><span>${f.name}</span></a>`;
+  }
+
+  /** An image's size, from Drive (someone it is not shared with sees just its name). */
+  private async describeFile(id: string): Promise<void> {
+    const item = await call<{ size?: number }>("GET", `/drive/items/${encodeURIComponent(id)}`).catch(() => null);
+    if (typeof item?.size === "number") this.fileInfo = { ...this.fileInfo, [id]: { ...this.fileInfo[id], size: item.size } };
+  }
+
   private dialogs(): TemplateResult {
-    return html`${this.recoveryDialog()}${this.verifyDialogs()}${this.creating
-        ? html`<dialog class="modal" aria-label=${t(this.localize, this.creating === "direct" ? "newDirect" : "newChannel")} @close=${() => ((this.creating = null), (this.error = ""))}>
-            <form @submit=${this.createRoom}>
-              <h2>${t(this.localize, this.creating === "direct" ? "newDirect" : "newChannel")}</h2>
-              ${this.creating !== "direct"
-                ? html`<label>${t(this.localize, "channelName")}<input class="input" name="name" required /></label>
-                    <label>${t(this.localize, "topic")}<input class="input" name="topic" /></label>
-                    <label><span><input type="checkbox" .checked=${this.creating === "private"} @change=${(e: Event) => (this.creating = (e.target as HTMLInputElement).checked ? "private" : "channel")} /> ${t(this.localize, "privateChannel")}</span></label>`
-                : nothing}
-              <label>${t(this.localize, this.creating === "direct" ? "withWhom" : "invite")}<input class="input" name="members" ?required=${this.creating === "direct"} placeholder=${t(this.localize, "addresses")} /></label>
-              ${this.error ? html`<p class="error" role="alert">${this.error}</p>` : nothing}
-              <div class="row"><button type="button" class="button" @click=${() => ((this.creating = null), (this.error = ""))}>${t(this.localize, "cancel")}</button> <button class="button primary">${t(this.localize, "create")}</button></div>
-            </form>
-          </dialog>`
-        : nothing}
+    return html`${this.recoveryDialog()}${this.verifyDialogs()}${this.newDialog()}${this.detailsPanel()}
       ${this.directory
         ? html`<dialog class="modal" aria-label=${t(this.localize, "browseChannels")} @close=${() => (this.directory = null)}>
             <form @submit=${(e: Event) => e.preventDefault()}>
@@ -1724,55 +2644,52 @@ export class OrtusChatMain extends LitElement {
     const directs = this.rooms.filter((r) => r.kind === "direct");
     const typing = (this.current && this.typing[this.current]) || [];
     const root = this.threadMessages.find((m) => m.id === this.thread);
+    const replies = this.threadMessages.filter((m) => m.id !== this.thread);
+    const joinedCount = this.members.filter((m) => m.state === "join").length;
     const roomItem = (r: RoomItem) =>
       html`<button class="room ${r.unread ? "unread" : ""}" aria-current=${r.id === this.current ? "true" : "false"} @click=${() => this.open(r.id)}>
         ${r.kind === "direct" ? this.avatar(r.with?.[0] ?? r.id) : html`<span class="hash" aria-hidden="true">${r.kind === "private" ? "🔒" : "#"}</span>`}
-        <span>${this.roomName(r)}</span>
+        <span class="room-name">${this.roomName(r)}</span>
         ${r.state === "invite" ? html`<small class="muted">${t(this.localize, "invited")}</small>` : r.unread ? html`<span class="badge" aria-label=${t(this.localize, "unread", { count: r.unread })}>${r.unread}</span>` : nothing}
       </button>`;
     return html`<aside class="rooms" aria-label=${t(this.localize, "rooms")}>
-        <div class="head"><strong>${t(this.localize, "chat")}</strong><button class="icon" aria-label=${t(this.localize, "newChannel")} @click=${() => (this.creating = "channel")}>+</button></div>
+        <div class="head"><h2 class="title">${t(this.localize, "chat")}</h2><button class="icon" aria-label=${t(this.localize, "newRoomOrMessage")} @click=${() => this.startNew("room")}>
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14" /></svg>
+        </button></div>
         <h3>${t(this.localize, "channels")}</h3>
         ${channels.map(roomItem)}
-        <button class="room" @click=${this.browse}><span class="hash">+</span>${t(this.localize, "browseChannels")}</button>
+        <button class="room" @click=${this.browse}><span class="hash" aria-hidden="true">+</span>${t(this.localize, "browseChannels")}</button>
         <h3>${t(this.localize, "directMessages")}</h3>
         ${directs.map(roomItem)}
-        <button class="room" @click=${() => (this.creating = "direct")}><span class="hash">+</span>${t(this.localize, "newDirect")}</button>
+        <button class="room" @click=${() => this.startNew("direct")}><span class="hash" aria-hidden="true">+</span>${t(this.localize, "newDirect")}</button>
       </aside>
-      <main class=${this.inviting && room && room.kind !== "direct" ? "inviting" : ""}>
+      <main>
         ${room
           ? html`<header>
                 <button class="icon back" aria-label=${t(this.localize, "back")} @click=${this.back}>${backArrow}</button>
-                <h1>${room.kind === "direct" ? this.roomName(room) : `# ${room.name}`}</h1>
+                <div class="title">
+                  <h1>${room.kind === "direct" ? this.roomName(room) : `# ${room.name}`}</h1>
+                  <p class="sub">
+                    ${room.topic ? html`<span class="topic">${room.topic}</span><span aria-hidden="true"> · </span>` : nothing}<span>${t(this.localize, "people", { count: joinedCount })}</span>${room.encrypted
+                      ? html`<span aria-hidden="true"> · </span><span class="e2e">${lockIcon} ${t(this.localize, "endToEnd")}</span>`
+                      : nothing}
+                  </p>
+                </div>
                 ${room.label ? html`<span class="label">${room.label.toUpperCase()}</span>` : nothing}
-                <span class="muted">${t(this.localize, "members", { count: this.members.filter((m) => m.state === "join").length })}</span>
-                ${room.encrypted ? html`<span class="e2e">🔒 ${t(this.localize, "endToEnd")}</span>` : nothing}
                 ${room.encrypted && this.devicesUnchecked
                   ? html`<span role="status" class="unchecked">⚠ ${t(this.localize, "devicesUnchecked")}</span>`
                   : nothing}
                 ${room.encrypted && this.unverified.length
                   ? html`<span role="status"><button class="unverified" title=${this.unverified.map((d) => `${this.people[d.user]?.name ?? d.user} · ${d.device}`).join("\n")} @click=${() => (this.unverifiedOpen = true)}>⚠ ${t(this.localize, "unverifiedDevices", { count: this.unverified.length })}</button></span>`
                   : nothing}
-                ${room.encrypted ? html`<button class="button" @click=${() => void this.openRecovery()}>${t(this.localize, "recovery")}</button>` : nothing}
-                ${room.federated
-                  ? html`<span class="shared">${t(this.localize, "sharedWithPartners")} <code>${room.roomId ?? ""}</code></span>`
-                  : this.federation && room.kind !== "direct" && !room.encrypted && this.isOwner()
-                    ? html`<button class="button" @click=${() => this.share(room.id)}>${t(this.localize, "shareWithPartners")}</button>`
+                <div class="tools">
+                  ${room.encrypted ? html`<button class="button" @click=${() => void this.openRecovery()}>${t(this.localize, "recovery")}</button>` : nothing}
+                  ${this.callsInstalled && room.state === "join" && !room.encrypted
+                    ? html`<a class="button primary" href=${`/calls?room=${encodeURIComponent(room.id)}`}>${this.inCall ? t(this.localize, "joinCall", { count: this.inCall }) : t(this.localize, "startCall")}</a>`
                     : nothing}
-                ${this.callsInstalled && room.state === "join" && !room.encrypted
-                  ? html`<a class="button ${this.inCall ? "primary" : ""}" href=${`/calls?room=${encodeURIComponent(room.id)}`}>${this.inCall ? t(this.localize, "joinCall", { count: this.inCall }) : t(this.localize, "callButton")}</a>`
-                  : nothing}
-                ${room.kind !== "direct" && room.state === "join"
-                  ? html`<button class="button" @click=${() => (this.inviting = !this.inviting)}>${t(this.localize, "inviteButton")}</button>`
-                  : nothing}
+                  <button class="icon" aria-label=${t(this.localize, "roomDetails")} aria-haspopup="dialog" aria-expanded=${this.detailsOpen ? "true" : "false"} @click=${() => ((this.error = ""), (this.detailsOpen = true))}>${infoIcon}</button>
+                </div>
               </header>
-              ${this.inviting && room.kind !== "direct"
-                ? html`<form class="invite" @submit=${(e: Event) => this.invite(e, room.id)}>
-                    <label>${t(this.localize, "invite")}<input class="input" name="people" required placeholder=${room.federated ? t(this.localize, "addressesOrPartners") : t(this.localize, "addresses")} /></label>
-                    <button class="button primary">${t(this.localize, "inviteButton")}</button>
-                    ${this.error ? html`<p class="error" role="alert">${this.error}</p>` : nothing}
-                  </form>`
-                : nothing}
               <section class="feed" aria-label=${t(this.localize, "messages")}>
                 ${room.state === "invite"
                   ? html`<div class="empty"><p>${t(this.localize, "youAreInvited")}</p><button class="button primary" @click=${() => this.join(room.id)}>${t(this.localize, "join")}</button></div>`
@@ -1782,38 +2699,52 @@ export class OrtusChatMain extends LitElement {
                 <p class="typing" aria-live="polite">${typing.length ? t(this.localize, "typing", { who: typing.map((w) => this.name(w)).join(", ") }) : ""}</p>
                 ${room.state === "join"
                   ? html`<form class="compose" @submit=${(e: Event) => this.send(e)}>
-                      <textarea rows="2" aria-label=${t(this.localize, "messageTo", { room: this.roomName(room) })} placeholder=${t(this.localize, "messageTo", { room: room.kind === "direct" ? this.roomName(room) : `# ${room.name}` })} @keydown=${this.keydown}></textarea>
-                      <div class="row">
-                        ${room.encrypted ? nothing : html`<button type="button" class="icon" aria-label=${t(this.localize, "fromDrive")} @click=${this.pickFile}>
-                          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M21 12.5 12.6 20.9a5.5 5.5 0 0 1-7.8-7.8l8.5-8.5a3.7 3.7 0 0 1 5.2 5.2l-8.5 8.5a1.8 1.8 0 0 1-2.6-2.6l7.8-7.8" /></svg>
-                        </button>`}
-                        <button class="icon send" aria-label=${t(this.localize, "send")}>→</button>
-                      </div>
-                      ${this.error ? html`<p class="error" role="alert">${this.error}</p>` : nothing}
+                      ${room.encrypted
+                        ? nothing
+                        : html`<button type="button" class="icon plain" aria-label=${t(this.localize, "attach")} ?disabled=${!!this.uploading} @click=${() => this.renderRoot.querySelector<HTMLInputElement>("input.picker")?.click()}>${clipIcon}</button>
+                            <input class="picker" type="file" tabindex="-1" aria-hidden="true" @change=${this.attach} />
+                            <button type="button" class="icon plain" aria-label=${t(this.localize, "fromDrive")} @click=${this.pickFile}>${driveIcon}</button>`}
+                      <textarea rows="1" aria-label=${t(this.localize, "messageTo", { room: this.roomName(room) })} placeholder=${t(this.localize, "messageTo", { room: room.kind === "direct" ? this.roomName(room) : `# ${room.name}` })} @keydown=${this.keydown}></textarea>
+                      <button class="icon send" aria-label=${t(this.localize, "send")}>${sendIcon}</button>
                     </form>`
                   : nothing}
+                ${this.uploading ? html`<p class="note uploading" role="status">${t(this.localize, "uploading", { name: this.uploading })}</p>` : nothing}
+                ${this.error && !this.detailsOpen && !this.creating ? html`<p class="error compose-error" role="alert">${this.error}</p>` : nothing}
               </div>`
           : this.roomsFailed
             ? html`<div class="empty"><p class="error" role="alert">${this.roomsFailed}</p><button class="button primary" @click=${() => void this.openFirst()}>${t(this.localize, "tryAgain")}</button></div>`
-            : html`<div class="empty"><p>${t(this.localize, "noRoom")}</p><button class="button primary" @click=${() => (this.creating = "channel")}>${t(this.localize, "newChannel")}</button></div>`}
+            : html`<div class="empty"><p>${t(this.localize, "noRoom")}</p><button class="button primary" @click=${() => this.startNew("room")}>${t(this.localize, "newRoomOrMessage")}</button></div>`}
       </main>
       ${this.thread
         ? html`<aside class="thread" aria-label=${t(this.localize, "thread")}>
             <header>
               <button class="icon back" aria-label=${t(this.localize, "back")} @click=${() => (this.thread = null)}>${backArrow}</button>
-              <h2>${t(this.localize, "thread")}</h2>
-              <button class="icon close" aria-label=${t(this.localize, "close")} @click=${() => (this.thread = null)}>×</button>
+              <h2>${t(this.localize, "threadReplies", { count: replies.length })}</h2>
+              <button class="icon plain close" aria-label=${t(this.localize, "closeThread")} @click=${() => (this.thread = null)}>×</button>
             </header>
-            <div class="list">${root ? this.message(root, true) : nothing}${this.threadMessages.filter((m) => m.id !== this.thread).map((m) => this.message(m, true))}</div>
+            <div class="list">
+              ${root ? html`<p class="excerpt">${this.name(root.sender).split(" ")[0]}: ${this.excerpt(root)}</p>` : nothing}
+              ${replies.map((m) => this.message(m, true))}
+            </div>
             ${room?.state === "join"
               ? html`<form @submit=${(e: Event) => this.send(e, this.thread!)}>
-                  <textarea class="input" rows="2" aria-label=${t(this.localize, "replyToThread")} placeholder=${t(this.localize, "replyToThread")} @keydown=${this.keydown}></textarea>
-                  ${room?.encrypted ? nothing : html`<label><input type="checkbox" class="decision" /> ${t(this.localize, "recordAsDecision")}</label>`}
-                  <button class="button primary">${t(this.localize, "reply")}</button>
+                  <textarea class="input" rows="2" aria-label=${t(this.localize, "replyToThread")} placeholder=${t(this.localize, "replyInThread")} @keydown=${this.keydown}></textarea>
+                  <div class="row">
+                    ${room?.encrypted ? nothing : html`<label><input type="checkbox" class="decision" /> ${t(this.localize, "recordAsDecision")}</label>`}
+                    <button class="button primary">${t(this.localize, "reply")}</button>
+                  </div>
                 </form>`
               : nothing}
           </aside>`
         : nothing}
       ${this.dialogs()}`;
+  }
+
+  /** The start of a thread's first message, for the thread's head. */
+  private excerpt(m: Message): string {
+    if (m.deleted) return t(this.localize, "deleted");
+    if (m.locked) return t(this.localize, "cannotRead");
+    const text = m.text.replace(/\s+/g, " ").trim();
+    return text.length > 90 ? `${text.slice(0, 90).trimEnd()}…` : text;
   }
 }

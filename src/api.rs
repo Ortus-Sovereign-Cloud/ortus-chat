@@ -181,6 +181,25 @@ async fn directory(request: &Request, instance: &Arc<Instance>) -> Result<Respon
     Ok(ok(&json!({ "rooms": list })))
 }
 
+/// Colleagues to invite, by part of their name or address (at most 8;
+/// none for an empty or overlong query), oneself left out.
+async fn colleagues(request: &Request, instance: &Arc<Instance>) -> Result<Response, ApiError> {
+    let me = signed(request, instance).await?;
+    let q = query(request, "q").unwrap_or_default().to_lowercase();
+    let q = q.trim();
+    if q.is_empty() || q.chars().count() > 100 {
+        return Ok(ok(&json!({ "people": [] })));
+    }
+    let people: Vec<Value> = ortus_core::people::find(instance.store.as_ref(), q, None, true, 9)
+        .await?
+        .into_iter()
+        .filter(|p| p.id != me.id)
+        .take(8)
+        .map(|p| json!({"name": p.name, "email": p.email}))
+        .collect();
+    Ok(ok(&json!({ "people": people })))
+}
+
 #[derive(Deserialize)]
 struct NewRoom {
     #[serde(default)]
@@ -1182,6 +1201,7 @@ pub(crate) use with_params;
 
 plain!(h_list, list);
 plain!(h_directory, directory);
+plain!(h_colleagues, colleagues);
 plain!(h_create, create);
 with_params!(h_room, get_room);
 with_params!(h_change_room, change_room);
@@ -1214,6 +1234,7 @@ pub fn routes() -> Vec<Route> {
     vec![
         route(Method::Get, "/chat/rooms", "chatRooms", "One's rooms (joined or invited) with unread counts, newest activity first.", h_list as ortus_core::api::Handler),
         route(Method::Get, "/chat/directory", "chatDirectory", "The organisation's channels anyone may join.", h_directory),
+        route(Method::Get, "/chat/people", "chatPeople", "Colleagues to invite whose name or address contains ?q= (at most 8).", h_colleagues),
         route(Method::Post, "/chat/rooms", "chatCreate", "A new room: {kind: channel|private|direct, name, topic, members: [address], label, encrypted}.", h_create),
         route(Method::Get, "/chat/rooms/:room", "chatRoom", "A room with its members.", h_room),
         route(Method::Patch, "/chat/rooms/:room", "chatRoomChange", "Renames a room, changes its topic, invites people by address.", h_change_room),

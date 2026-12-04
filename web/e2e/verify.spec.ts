@@ -5,6 +5,7 @@
 import { expect, test, type Page } from "@playwright/test";
 import en from "../src/locales/en.js";
 import { axe } from "./axe.js";
+import { EMOJI, EMOJI_NAMES } from "../src/verify.js";
 
 const headers = { "X-Requested-With": "ortus" };
 
@@ -63,6 +64,25 @@ test("two browsers of one person verify each other by emoji", async ({ page: own
   expect(shown).toBeTruthy();
   expect(await emojiOf(second, theirs)).toBe(shown);
   expect(await axe(first), "the emoji").toEqual([]);
+  // As the board: whose device, both devices, seven of Matrix's emoji
+  // numbered and named (the specification's names), the warning.
+  await expect(ours.getByRole("heading", { level: 2 })).toHaveText(en.verifyOwnTitle);
+  await expect(ours).toContainText(en.verifyThisBrowser);
+  await expect(ours).toContainText(/ · added /);
+  const grid = ours.getByRole("list", { name: en.verifyEmojiLabel });
+  await expect(grid.getByRole("listitem")).toHaveCount(7);
+  for (const [i, item] of (await grid.getByRole("listitem").all()).entries()) {
+    const text = (await item.textContent()) ?? "";
+    expect(text.startsWith(String(i + 1))).toBe(true);
+    const n = EMOJI.findIndex((e) => text.includes(e));
+    expect(n, text).toBeGreaterThanOrEqual(0);
+    expect(text).toContain(EMOJI_NAMES[n]);
+  }
+  await expect(ours).toContainText(en.verifyNever);
+  await expect(ours.getByRole("button", { name: en.verifyDifferent })).toBeVisible();
+  // The clock is fixed only now: the exchange runs on real time.
+  await first.clock.setFixedTime(new Date("2026-12-04T12:00:00Z"));
+  await first.screenshot({ path: "test-results/screens/next-ui-chat-verify.png" });
   await ours.getByRole("button", { name: en.verifySame }).click();
   await theirs.getByRole("button", { name: en.verifySame }).click();
   await expect(ours.getByRole("status")).toHaveText(en.verifyDone, { timeout: 20_000 });

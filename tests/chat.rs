@@ -108,6 +108,21 @@ fn channels_threads_reactions_and_unread() {
         );
         let (_, dir) = call(&client, &anna, "GET", "/chat/directory", None);
         assert_eq!(1, dir["rooms"].as_array().unwrap().len(), "{name}");
+        // Colleagues to invite, by part of a name or address, oneself left out.
+        let (status, found) = call(&client, &anna, "GET", "/chat/people?q=MAREK", None);
+        assert_eq!(200, status, "{name}: {found}");
+        let found = found["people"].as_array().unwrap().clone();
+        assert!(
+            found.iter().any(|p| p["email"] == "marek@ministry.example"),
+            "{name}: {found:?}"
+        );
+        let (_, mine) = call(&client, &anna, "GET", "/chat/people?q=anna", None);
+        assert!(
+            mine["people"].as_array().unwrap().is_empty(),
+            "{name}: {mine}"
+        );
+        let (_, none) = call(&client, &anna, "GET", "/chat/people?q=", None);
+        assert!(none["people"].as_array().unwrap().is_empty(), "{name}");
         assert_eq!(
             200,
             call(
