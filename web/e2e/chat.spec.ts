@@ -124,10 +124,9 @@ test("the new conversation dialog takes focus, closes with Escape and gives focu
   await expect(dialog).toHaveCount(0);
   await expect(open).toBeFocused();
   // Cancel gives focus back too.
-  await expect(async () => {
-    await open.press("Enter");
-    await expect(dialog).toBeVisible({ timeout: 1_000 });
-  }).toPass();
+  // One press: pressing again while it opens would close it.
+  await open.press("Enter");
+  await expect(dialog.getByLabel(en.roomName, { exact: true })).toBeFocused();
   await dialog.getByRole("button", { name: en.cancel }).click();
   await expect(dialog).toHaveCount(0);
   await expect(open).toBeFocused();
