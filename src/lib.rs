@@ -13,6 +13,7 @@ pub mod matrix;
 pub mod policy;
 pub mod service;
 pub mod store;
+pub mod today;
 pub mod trust;
 
 use std::sync::Arc;
@@ -66,6 +67,15 @@ impl App for Chat {
 
     fn migrations(&self) -> &'static [Migration] {
         MIGRATIONS.as_slice()
+    }
+
+    fn today<'a>(
+        &'a self,
+        instance: &'a Instance,
+        user: &'a str,
+        now: i64,
+    ) -> BoxFuture<'a, Result<ortus_core::today::Today, String>> {
+        Box::pin(today::today(instance, user, now))
     }
 
     fn routes(&self) -> Vec<ortus_core::api::Route> {

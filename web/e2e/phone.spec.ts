@@ -42,8 +42,13 @@ test("on a phone chat shows the rooms, then a room, then its thread, with back b
   await page.screenshot({ path: "test-results/phone-rooms.png" });
 
   // A room: full width, the list gone, a back button.
-  await rooms.getByRole("button", { name: new RegExp(name) }).click();
-  await expect(chat.getByRole("heading", { level: 1 })).toHaveText(`# ${name}`);
+  // Other tests make rooms at the same time: the list may move under the
+  // click, so click again until this room is the one open.
+  await expect(async () => {
+    if (!(await rooms.isVisible())) await main.getByRole("button", { name: en.back }).first().click();
+    await rooms.getByRole("button", { name: new RegExp(name) }).click();
+    await expect(chat.getByRole("heading", { level: 1 })).toHaveText(`# ${name}`, { timeout: 1000 });
+  }).toPass();
   await expect(rooms).toBeHidden();
   await full(page, await main.boundingBox());
   await expect(chat.getByRole("textbox", { name: /Message/ })).toBeVisible();
