@@ -1,4 +1,4 @@
 # The exact commit of ortus-core this app is built and tested against.
 # ci/fetch.sh checks it out under .deps/. Change it only to a commit whose
 # own CI is green.
-ortus-core = "59b584b9ed56f49569bec47c8a078520b1187232"
+ortus-core = "eef38e774baf09c618e09a0792add4c5892e41b4"

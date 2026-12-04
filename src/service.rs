@@ -78,6 +78,79 @@ impl ortus_core::interfaces::Chat for Service {
         })
     }
 
+    fn create_room<'a>(
+        &'a self,
+        user: &'a str,
+        name: &'a str,
+        members: &'a [String],
+    ) -> BoxFuture<'a, Result<String, String>> {
+        Box::pin(async move {
+            let instance = self.instance.upgrade().ok_or("stopping")?;
+            let s = instance.store.as_ref();
+            let e = |e: ortus_core::storage::StoreError| e.to_string();
+            let server = crate::store::server_name(&instance);
+            let name: String = name.chars().filter(|c| !c.is_control()).take(80).collect();
+            let mut tx = s.begin().await.map_err(e)?;
+            let (id, _) = crate::store::create_room(
+                tx.as_mut(),
+                &server,
+                "private",
+                if name.trim().is_empty() {
+                    "call"
+                } else {
+                    name.trim()
+                },
+                "",
+                None,
+                user,
+                false,
+            )
+            .await
+            .map_err(e)?;
+            crate::store::set_member(
+                tx.as_mut(),
+                &id,
+                &crate::store::mxid(user, &server),
+                Some(user),
+                "join",
+                "owner",
+            )
+            .await
+            .map_err(e)?;
+            // An event's room: the people invited are in it, so its call
+            // is theirs to join.
+            for m in members
+                .iter()
+                .filter(|m| m.as_str() != user)
+                .take(crate::store::MAX_MEMBERS as usize)
+            {
+                crate::store::set_member(
+                    tx.as_mut(),
+                    &id,
+                    &crate::store::mxid(m, &server),
+                    Some(m),
+                    "join",
+                    "member",
+                )
+                .await
+                .map_err(e)?;
+            }
+            tx.commit().await.map_err(e)?;
+            ortus_core::auth::audit(
+                &instance,
+                ortus_core::audit::Event::new(
+                    "chat.room_created",
+                    ortus_core::audit::Outcome::Done,
+                )
+                .by(user)
+                .on(&id)
+                .with(serde_json::json!({"kind": "private", "name": name, "for": "event"})),
+            )
+            .await;
+            Ok(id)
+        })
+    }
+
     fn notice<'a>(
         &'a self,
         user: &'a str,

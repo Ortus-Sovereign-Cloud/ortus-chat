@@ -146,3 +146,45 @@ fn today_shows_mentions_direct_messages_and_rooms() {
         assert_eq!(0, hers["needs"].as_array().unwrap().len(), "{name}: {hers}");
     }
 }
+
+#[test]
+fn another_app_makes_a_private_room_with_people_in_it() {
+    for (name, instance, _keep) in common::installations() {
+        for app in instance.apps.clone() {
+            app.provide(&instance, &instance.services);
+        }
+        let client = TestClient::new(ortus_core::app(Arc::clone(&instance)));
+        let olena = signed_in(&instance, "olena@ministry.example", Role::Owner);
+        let marek = signed_in(&instance, "marek@ministry.example", Role::Member);
+        let id = |e: &str| {
+            ortus_core::runtime::block_on(ortus_core::auth::accounts::by_email(
+                instance.store.as_ref(),
+                e,
+            ))
+            .unwrap()
+            .unwrap()
+            .id
+        };
+        let chat =
+            ortus_core::runtime::block_on(instance.service::<dyn ortus_core::interfaces::Chat>())
+                .unwrap();
+        let room = ortus_core::runtime::block_on(chat.create_room(
+            &id("olena@ministry.example"),
+            "Client review",
+            &[id("marek@ministry.example")],
+        ))
+        .unwrap();
+        // Both are in it, already joined; it is private.
+        let (_, mine) = call(&client, &marek, "GET", &format!("/chat/rooms/{room}"), None);
+        assert_eq!(json!("private"), mine["kind"], "{name}: {mine}");
+        assert_eq!(json!("join"), mine["state"], "{name}: {mine}");
+        let (status, _) = call(
+            &client,
+            &olena,
+            "POST",
+            &format!("/chat/rooms/{room}/messages"),
+            Some(json!({"text": "Agenda attached."})),
+        );
+        assert_eq!(200, status, "{name}");
+    }
+}
